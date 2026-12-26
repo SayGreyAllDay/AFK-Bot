@@ -1,3 +1,55 @@
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index 5d6f000..8e64a1b 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -13,43 +13,35 @@ jobs:
+     runs-on: ubuntu-latest
+     steps:
+       - uses: actions/checkout@v4
+-
+       - uses: actions/setup-java@v4
+         with:
+           distribution: temurin
+           java-version: "17"
+-
+       - name: Use the runner's preinstalled Android SDK
+         run: |
+           echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
+           echo "sdk.dir=${ANDROID_HOME:-/usr/local/lib/android/sdk}" > local.properties
+-
+       - uses: gradle/actions/setup-gradle@v4
+         with:
+           gradle-version: "8.11.1"
+-
+       - name: Run Play movement regression tests
+-        run: desktop/run.sh movement
+-
++        run: bash desktop/run.sh movement
+       - name: Build release APK
+         run: gradle --no-daemon :app:assembleRelease
+-
+       - name: Rename APK
+         run: cp app/build/outputs/apk/release/app-release.apk AFKBot.apk
+-
+       - name: Upload build artifact
+         uses: actions/upload-artifact@v4
+         with:
+           name: AFKBot-apk
+           path: AFKBot.apk
+-
+       - name: Publish to the "latest" release (direct download link)
+-        if: github.ref == 'refs/heads/main'
++        if: github.ref == 'refs/heads/main' || github.ref_name == github.event.repository.default_branch
+         env:
+           GH_TOKEN: ${{ github.token }}
+         run: |
+           gh release delete latest --yes --cleanup-tag || true
+           gh release create latest AFKBot.apk \
+-            --title "AFK Bot (latest build)" \
+-            --notes "Download AFKBot.apk below and open it on your Android phone. Built from ${GITHUB_SHA::7}." \
++            --title "AFK Bot (v7.21 latest build)" \
++            --notes "Fixed water/bubble elevators, iron doors & stairs, manual steering unlock, and Mod API v2 (including in-app MOD_HELP). Built from ${GITHUB_SHA::7}." \
+             --target "$GITHUB_SHA"
 diff --git a/MODS.md b/MODS.md
 index 3d26880..f8998e7 100644
 --- a/MODS.md
@@ -17,6 +69,21 @@ index 3d26880..f8998e7 100644
 +- `world.isOpenDoor(x, y, z)`, `world.isWaterlogged(x, y, z)`, `world.bubbleColumn(x, y, z)`.
 +- `ui.buttons`, `ui.status`, `ui.prompt`, `ui.closePrompt`, `ui.say`, `ui.alert`, `ui.clickButton(id)`, `ui.clickPrompt(id)`.
 +- New events: `door` (`phase`: `opening`, `entered`, `done`, `failed`, `cancelled`) and `water` (`inWater`, `bubble`, `surface`).
+diff --git a/app/build.gradle b/app/build.gradle
+index 2219804..a21af1f 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -10,8 +10,8 @@ android {
+         applicationId "app.afkbot"
+         minSdk 26
+         targetSdk 35
+-        versionCode 44
+-        versionName "7.20"
++        versionCode 45
++        versionName "7.21"
+     }
+ 
+     signingConfigs {
 diff --git a/app/src/main/java/app/afkbot/Bot.java b/app/src/main/java/app/afkbot/Bot.java
 index 9f6222b..65f2dcd 100644
 --- a/app/src/main/java/app/afkbot/Bot.java

@@ -26,9 +26,9 @@ export const REPO_META = {
   repo: 'SayGreyAllDay/MCafk-bot-android',
   baseCommit: 'eab27b5',
   patchFile: 'mcafk-play-and-mod-api-v2.patch',
-  totalAdded: 469,
-  totalRemoved: 92,
-  filesChanged: 9,
+  totalAdded: 475,
+  totalRemoved: 106,
+  filesChanged: 11,
 };
 
 export const BUG_FINDINGS: BugFinding[] = [
@@ -114,6 +114,8 @@ export const FILE_SUMMARIES: FilePatchSummary[] = [
   { path: 'MODS.md', added: 11, removed: 0, purpose: 'Appended Mod API v2 reference section matching the code' },
   { path: 'app/src/main/java/app/afkbot/GameRay.java', added: 6, removed: 2, purpose: 'Fixed 0 * Infinity NaN edge case on exact block boundaries' },
   { path: 'app/src/main/java/app/afkbot/GameHud.java', added: 5, removed: 1, purpose: 'Thumbstick and Jump immediately call cancelDoorTraversal()' },
+  { path: '.github/workflows/build.yml', added: 4, removed: 12, purpose: 'Runs bash desktop/run.sh movement, builds AFKBot.apk, and publishes latest v7.21 release on default branch' },
+  { path: 'app/build.gradle', added: 2, removed: 2, purpose: 'Bumped versionCode to 45 and versionName to 7.21' },
 ];
 
 export const API_ENTRIES: ApiEntry[] = [

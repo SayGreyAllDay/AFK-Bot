@@ -187,7 +187,10 @@ export function OverviewView({ onNavigate, onDownloadPatch }: OverviewViewProps)
           </div>
           <div className="border border-slate-800 rounded-lg bg-[#111827] p-5 space-y-4">
             <p className="text-sm text-slate-300 leading-relaxed">
-              This workspace cannot push directly to GitHub or compile an Android APK (no Java/Gradle toolchain or GitHub credentials in this container). Download the verified <code className="text-slate-100">.patch</code> file and apply it on your machine or GitHub Codespace — GitHub Actions will automatically run <code className="text-slate-100">desktop/run.sh movement</code> and build the release APK.
+              The complete patched Android project (<code className="text-slate-100">app/</code>, <code className="text-slate-100">desktop/</code>, <code className="text-slate-100">build.gradle</code>, <code className="text-slate-100">MODS.md</code>, and <code className="text-slate-100">.github/workflows/build.yml</code> at v7.21) is now bundled directly inside this workspace. Push this project to <code className="text-slate-100">AFK-Bot</code> using the GitHub panel — GitHub Actions will automatically run <code className="text-slate-100">bash desktop/run.sh movement</code>, compile <code className="text-slate-100">AFKBot.apk</code>, and publish the <code className="text-slate-100">latest</code> release.
+            </p>
+            <p className="text-xs text-slate-400">
+              Or apply the standalone patch to <code className="text-slate-300">SayGreyAllDay/MCafk-bot-android</code> manually:
             </p>
             <pre className="p-4 rounded-md bg-slate-950 border border-slate-800 text-xs text-slate-200 overflow-x-auto leading-relaxed">
               {APPLY_CMD}
