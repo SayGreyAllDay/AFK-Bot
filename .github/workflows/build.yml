@@ -42,6 +42,6 @@ jobs:
         run: |
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest AFKBot.apk \
-            --title "AFK Bot (v7.24 latest build)" \
-            --notes "Added Auto Door ON/OFF toggle in Play pause menu, fixed cancelDoorTraversal to clear direct walkTo fallbacks and preserve manual stick/jump input on override, stopped stale door routes and synced onGround on server setbacks, fixed doorway threshold sign reversal, released door routes immediately if the door closes while blocked, and cleared stuck touch holds on menu/focus changes. Built from ${GITHUB_SHA::7}." \
+            --title "AFK Bot (v7.25 latest build)" \
+            --notes "Added Play-mode GO DOOR / STOP DOOR button using the exact same Bot.goThroughDoor path as Home's Doors & switches card, detached resting stick/sneak holds when starting door traversal so it isn't cancelled immediately, synced Play camera yaw/pitch to door traversal, and added a directional deadzone so slight thumb wobble walks straight instead of slamming 45 degrees into stair edges and door frames. Built from ${GITHUB_SHA::7}." \
             --target "$GITHUB_SHA"

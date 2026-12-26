@@ -167,6 +167,12 @@ final class GameHud extends View {
             return;
         }
         tickHold();
+        Bot hudBot = Hub.bot;
+        if (hudBot != null && hudBot.doorTraversalActive()) {
+            float[] la = hudBot.modLookAngles();
+            r.yaw = la[0];
+            r.pitch = la[1];
+        }
         boolean survival = GameState.gameMode == 0 || GameState.gameMode == 2;
         boolean menu = screen != NONE || Inv.openId >= 0 || Hub.statHealth <= 0;
         if (!menu) drawCrosshair(c, w, h);
@@ -459,6 +465,7 @@ final class GameHud extends View {
         float big = 64 * dp, mid = 52 * dp, by = h - 24 * gui - m - big;
         iconButton(c, "jump", w - m - big, by, big);
         iconButton(c, "sneak", w - m - big - 10 * dp - mid, by + big - mid, mid);
+        drawDoorButton(c, w - m, by - 10 * dp);
         // the floating stick while a thumb is on it, else a faint hint where it lives
         float rr = 56 * dp;
         if (stickId >= 0) {
@@ -478,6 +485,36 @@ final class GameHud extends View {
             c.drawCircle(m + 20 * dp + rr, h - 24 * gui - m - rr, rr, ui);
             ui.setStyle(Paint.Style.FILL);
         }
+    }
+
+    private int[] cachedNearDoor;
+    private long nearDoorAt;
+
+    /** Play-mode equivalent of Home's "Go through" button when a door or gate is within 5 blocks. */
+    private void drawDoorButton(Canvas c, float right, float bottom) {
+        Bot b = Hub.bot;
+        if (b == null) return;
+        boolean active = b.doorTraversalActive();
+        long now = System.currentTimeMillis();
+        if (now - nearDoorAt >= 200) {
+            nearDoorAt = now;
+            cachedNearDoor = Bot.nearbyDoor(5);
+        }
+        if (!active && cachedNearDoor == null) return;
+        float bw = 104 * dp, bh = 40 * dp;
+        RectF rr = new RectF(right - bw, bottom - bh, right, bottom);
+        boolean down = pressed.containsValue("door");
+        ui.setColor(down ? 0xC0FFFFFF : active ? 0xC0C84040 : 0xC0307FD5);
+        c.drawRoundRect(rr, 10 * dp, 10 * dp, ui);
+        ui.setStyle(Paint.Style.STROKE);
+        ui.setStrokeWidth(1.5f * dp);
+        ui.setColor(0x90FFFFFF);
+        c.drawRoundRect(rr, 10 * dp, 10 * dp, ui);
+        ui.setStyle(Paint.Style.FILL);
+        float s = Math.max(1, gui * 0.85f);
+        String label = active ? "STOP DOOR" : "GO DOOR";
+        textCentered(c, label, rr.centerX(), rr.centerY() - 4 * s, down ? 0xFF202020 : 0xFFFFFFFF, s);
+        buttons.add(new Object[]{rr, "door"});
     }
 
     private void iconButton(Canvas c, String id, float x, float y, float s) {
@@ -743,13 +780,20 @@ final class GameHud extends View {
                             kx /= len;
                             ky /= len;
                         }
-                        sprinting = -ky > 0.92f && !sneak; // push all the way forward to sprint
                         if (b != null) {
-                            // a key is either held or not (like WASD): as soon as the stick counts, it's a full press
-                            // (the bot only walks from 0.3, so a light push would show on the stick but not move you)
-                            if (Math.abs(ky) >= 0.2f || Math.abs(kx) >= 0.2f) b.cancelDoorTraversal();
-                            b.inForward = Math.abs(ky) < 0.2f ? 0 : -Math.signum(ky);
-                            b.inStrafe = Math.abs(kx) < 0.2f ? 0 : -Math.signum(kx);
+                            // Keep slight thumb wobble walking straight instead of snapping into a hard 45-degree diagonal.
+                            float mag = (float) Math.sqrt(kx * kx + ky * ky);
+                            if (mag < 0.22f) {
+                                b.inForward = 0;
+                                b.inStrafe = 0;
+                                sprinting = false;
+                            } else {
+                                if (b.doorTraversalActive() && mag >= 0.35f) b.cancelDoorTraversal();
+                                float ax = Math.abs(kx), ay = Math.abs(ky);
+                                b.inForward = ay >= ax * 0.47f ? -Math.signum(ky) : 0;
+                                b.inStrafe = ax >= ay * 0.47f ? -Math.signum(kx) : 0;
+                                sprinting = -ky > 0.92f && b.inForward > 0 && !sneak; // push all the way forward to sprint
+                            }
                             b.inSprint = sprinting;
                         }
                     } else if (pid == lookId) {
@@ -758,7 +802,7 @@ final class GameHud extends View {
                         r.pitch = Math.max(-90, Math.min(90, r.pitch + (y - lookY) * k));
                         lookX = x;
                         lookY = y;
-                        if (b != null) {
+                        if (b != null && !b.doorTraversalActive()) {
                             b.lookYaw = r.yaw;
                             b.lookPitch = r.pitch;
                         }
@@ -861,6 +905,12 @@ final class GameHud extends View {
         int state = MapData.stateAt(t[0], t[1], t[2]);
         String block = Shapes.id(state);
         if (autoDoor && (block.equals("iron_door") || block.equals("iron_trapdoor"))) {
+            clearTouchInputs(b);
+            if (sneak) {
+                sneak = false;
+                r.sneaking = false;
+                b.inSneak = false;
+            }
             host.message(b.goThroughDoor(t));
         } else {
             b.useBlock(t[0], t[1], t[2], t[3]);
@@ -884,6 +934,25 @@ final class GameHud extends View {
             if (b != null) {
                 b.inSneak = sneak;
                 if (sneak) b.inSprint = false;
+            }
+        } else if (id.equals("door")) {
+            if (b == null) return;
+            if (b.doorTraversalActive()) {
+                b.cancelDoorTraversal();
+                host.message("Door walk stopped");
+            } else {
+                int[] door = Bot.nearbyDoor(5);
+                if (door == null) {
+                    host.message("No door within 5 blocks");
+                    return;
+                }
+                clearTouchInputs(b);
+                if (sneak) {
+                    sneak = false;
+                    r.sneaking = false;
+                    b.inSneak = false;
+                }
+                host.message(b.goThroughDoor(door));
             }
         } else if (id.equals("inventory")) {
             screen = screen == INVENTORY ? NONE : INVENTORY;

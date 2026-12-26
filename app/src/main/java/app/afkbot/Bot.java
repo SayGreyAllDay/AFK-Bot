@@ -1422,6 +1422,15 @@ final class Bot {
         return out;
     }
 
+    /** Nearest door or fence gate (lower half for doors) within range blocks, or null. */
+    static int[] nearbyDoor(int range) {
+        for (Object[] f : nearbyUsable(range)) {
+            int t = Shapes.type((Integer) f[3]);
+            if (t == Shapes.DOOR || t == Shapes.GATE) return (int[]) f[0];
+        }
+        return null;
+    }
+
     /** Container blocks within range of the player, nearest first: {x, y, z} plus name. */
     static java.util.List<Object[]> nearbyContainers(int range) {
         java.util.List<Object[]> out = new java.util.ArrayList<Object[]>();
