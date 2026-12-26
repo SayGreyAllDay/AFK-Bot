@@ -108,6 +108,7 @@ public class GameActivity extends Activity implements GameHud.Host {
     public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);
         if (focus) hideSystemBars();
+        else if (hud != null) hud.clearTouchInputs(Hub.bot);
     }
 
     @Override
@@ -120,6 +121,7 @@ public class GameActivity extends Activity implements GameHud.Host {
     protected void onPause() {
         super.onPause();
         gl.onPause();
+        if (hud != null) hud.clearTouchInputs(Hub.bot);
         Bot b = Hub.bot;
         if (b != null) { // let go of every key, so the player doesn't keep walking in the background
             b.inForward = b.inStrafe = 0;

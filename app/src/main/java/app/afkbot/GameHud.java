@@ -51,7 +51,7 @@ final class GameHud extends View {
 
     // settings (kept in the "play" preferences)
     int renderDistance, fov, sensitivity;
-    boolean showCoords;
+    boolean showCoords, autoDoor;
 
     GameHud(Context c, GameRenderer r, Host host) {
         super(c);
@@ -63,6 +63,7 @@ final class GameHud extends View {
         fov = prefs.getInt("fov", 70);
         sensitivity = prefs.getInt("sensitivity", 100);
         showCoords = prefs.getBoolean("coords", false);
+        autoDoor = prefs.getBoolean("autoDoor", true);
         pix.setFilterBitmap(false);
         pix.setAntiAlias(false);
         tint.setFilterBitmap(false);
@@ -70,7 +71,8 @@ final class GameHud extends View {
     }
 
     void saveSettings() {
-        prefs.edit().putInt("renderDistance", renderDistance).putInt("fov", fov).putInt("sensitivity", sensitivity).putBoolean("coords", showCoords).apply();
+        prefs.edit().putInt("renderDistance", renderDistance).putInt("fov", fov).putInt("sensitivity", sensitivity)
+                .putBoolean("coords", showCoords).putBoolean("autoDoor", autoDoor).apply();
         host.settingsChanged();
     }
 
@@ -639,7 +641,8 @@ final class GameHud extends View {
         menuButton(c, "fov", x + half + 4 * gui, y + gap, half, bh, "FOV: " + fov);
         menuButton(c, "sens", x, y + gap * 2, half, bh, "Sensitivity: " + sensitivity + "%");
         menuButton(c, "coords", x + half + 4 * gui, y + gap * 2, half, bh, "Coordinates: " + (showCoords ? "ON" : "OFF"));
-        menuButton(c, "chatbtn", x, y + gap * 3, bw, bh, "Chat");
+        menuButton(c, "autodoor", x, y + gap * 3, half, bh, "Auto Door: " + (autoDoor ? "ON" : "OFF"));
+        menuButton(c, "chatbtn", x + half + 4 * gui, y + gap * 3, half, bh, "Chat");
         menuButton(c, "leave", x, y + gap * 4, bw, bh, "Leave Play mode");
         textCentered(c, "Experimental. The bot stays online when you leave.", w / 2f, y + gap * 5 + 2 * gui, 0xFFA0A0A0, Math.max(1, gui * 0.75f));
     }
@@ -826,6 +829,21 @@ final class GameHud extends View {
         if (b != null && b.isMining()) b.stopMining(true);
     }
 
+    /** Releases active stick, jump, sprint, and button holds so menus or focus changes never leave movement stuck. */
+    void clearTouchInputs(Bot b) {
+        pressed.clear();
+        stickId = -1;
+        lookId = -1;
+        kx = ky = 0;
+        sprinting = false;
+        stopHold(b);
+        if (b != null) {
+            b.inForward = b.inStrafe = 0;
+            b.inJump = false;
+            b.inSprint = false;
+        }
+    }
+
     /** A short tap: hit the mob you're looking at, or use/place on the block, or use the held item. */
     private void tap(Bot b) {
         if (b == null) return;
@@ -842,7 +860,7 @@ final class GameHud extends View {
         }
         int state = MapData.stateAt(t[0], t[1], t[2]);
         String block = Shapes.id(state);
-        if (block.equals("iron_door") || block.equals("iron_trapdoor")) {
+        if (autoDoor && (block.equals("iron_door") || block.equals("iron_trapdoor"))) {
             host.message(b.goThroughDoor(t));
         } else {
             b.useBlock(t[0], t[1], t[2], t[3]);
@@ -869,10 +887,13 @@ final class GameHud extends View {
             }
         } else if (id.equals("inventory")) {
             screen = screen == INVENTORY ? NONE : INVENTORY;
+            if (screen != NONE) clearTouchInputs(b);
         } else if (id.equals("pause")) {
             screen = PAUSE;
+            clearTouchInputs(b);
         } else if (id.equals("chat") || id.equals("chatbtn")) {
             screen = NONE;
+            clearTouchInputs(b);
             host.openChat();
         } else if (id.equals("close")) {
             if (Inv.openId >= 0 && b != null) b.closeContainer();
@@ -914,7 +935,13 @@ final class GameHud extends View {
         } else if (id.equals("coords")) {
             showCoords = !showCoords;
             saveSettings();
+        } else if (id.equals("autodoor")) {
+            autoDoor = !autoDoor;
+            if (!autoDoor && b != null) b.cancelDoorTraversal();
+            saveSettings();
+            host.message("Auto iron door " + (autoDoor ? "enabled" : "disabled - tap walks manually"));
         } else if (id.equals("leave")) {
+            clearTouchInputs(b);
             host.leave();
         }
     }

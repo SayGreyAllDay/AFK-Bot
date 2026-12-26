@@ -142,7 +142,7 @@ final class Bot {
     private volatile double goalX = Double.NaN, goalZ;
     private volatile long goalUntil;
     private volatile boolean manualBeforeGoal;
-    private volatile boolean doorRoute, doorWaiting;
+    private volatile boolean doorRoute, doorWaiting, doorGoalActive, keepManualOnRelease;
     private int doorRetries;
     private final AtomicInteger doorSequence = new AtomicInteger();
     private int doorBlockX, doorBlockY, doorBlockZ;
@@ -322,12 +322,16 @@ final class Bot {
 
     /** Walks in a straight line to (x, z) for at most ms milliseconds (stops early when there). */
     void walkTo(double gx, double gz, long ms) {
+        walkTo(gx, gz, ms, true);
+    }
+
+    private void walkTo(double gx, double gz, long ms, boolean sprint) {
         if (Double.isNaN(goalX)) manualBeforeGoal = manual; // remember whether you were driving
         goalZ = gz;
         goalUntil = System.currentTimeMillis() + ms;
         goalX = gx;
         manual = true;
-        inSprint = true;
+        inSprint = sprint;
     }
 
     private static double reachToOutline(int bx, int by, int bz) {
@@ -356,14 +360,32 @@ final class Bot {
         }
     }
 
-    /** Immediately releases automatic door traversal so manual steering is never trapped. */
+    static double doorGoalSign(boolean alongZ, double offset, float lookYaw) {
+        if (Math.abs(offset) < 0.15) {
+            double yr = Math.toRadians(lookYaw);
+            return (alongZ ? Math.cos(yr) : -Math.sin(yr)) >= 0 ? 1 : -1;
+        }
+        return offset >= 0 ? -1 : 1;
+    }
+
+    /** Immediately releases automatic door traversal (including direct walkTo fallback) so manual steering is never trapped. */
     synchronized void cancelDoorTraversal() {
-        if (!doorRoute && !doorWaiting) return;
+        if (!doorRoute && !doorWaiting && !doorGoalActive) return;
         int bx = doorBlockX, by = doorBlockY, bz = doorBlockZ;
         doorSequence.incrementAndGet();
         doorWaiting = false;
+        boolean hadRoute = doorRoute;
         doorRoute = false;
-        if (!modKeyControl) {
+        if (doorGoalActive) {
+            doorGoalActive = false;
+            goalX = Double.NaN;
+            manual = manualBeforeGoal || GameState.open;
+        }
+        if (hadRoute && !modKeyControl) {
+            keepManualOnRelease = true;
+            modControl = false;
+            nav.clear();
+        } else if (!modKeyControl && modControl) {
             modControl = false;
             nav.clear();
         }
@@ -401,17 +423,13 @@ final class Bot {
         boolean open = "true".equals(Shapes.prop(st, "open"));
         if (best == null && !open) return "No button or lever within reach of this door - walk closer to the button";
         if (modControl && !doorRoute && !doorWaiting) return "A mod already has movement control";
-        if (doorRoute || doorWaiting) cancelDoorTraversal();
+        if (doorRoute || doorWaiting || doorGoalActive) cancelDoorTraversal();
         if (best != null && !open) useBlock(best[0], best[1], best[2], faceToward(best));
         String facing = Shapes.prop(st, "facing");
         boolean alongZ = "north".equals(facing) || "south".equals(facing);
         double cx = dx0 + 0.5, cz = dz0 + 0.5;
         double offset = alongZ ? World.selfZ - cz : World.selfX - cx;
-        if (Math.abs(offset) < 0.15) {
-            double yr = Math.toRadians(lookYaw);
-            offset = alongZ ? Math.cos(yr) : -Math.sin(yr);
-        }
-        double sign = offset >= 0 ? -1 : 1;
+        double sign = doorGoalSign(alongZ, offset, lookYaw);
         int gxCell = (int) Math.floor(alongZ ? cx : cx + sign * 1.45);
         int gzCell = (int) Math.floor(alongZ ? cz + sign * 1.45 : cz);
         int gyCell = dy0;
@@ -482,11 +500,7 @@ final class Bot {
                 String facing = Shapes.prop(current, "facing");
                 boolean alongZ = "north".equals(facing) || "south".equals(facing);
                 double offset = alongZ ? World.selfZ - dc[1] : World.selfX - dc[0];
-                if (Math.abs(offset) < 0.15) {
-                    double yr = Math.toRadians(lookYaw);
-                    offset = alongZ ? Math.cos(yr) : -Math.sin(yr);
-                }
-                double sign = offset >= 0 ? -1 : 1;
+                double sign = doorGoalSign(alongZ, offset, lookYaw);
                 doorGoalX = alongZ ? dc[0] : x + 0.5 + sign * 1.35;
                 doorGoalZ = alongZ ? z + 0.5 + sign * 1.35 : dc[1];
                 int gxCell = (int) Math.floor(doorGoalX), gzCell = (int) Math.floor(doorGoalZ);
@@ -497,8 +511,9 @@ final class Bot {
                     }
                 }
                 if (!startDoorRoute(x, y, z)) {
-                    // Fallback: push directly through the centered open gap.
-                    walkTo(doorGoalX, doorGoalZ, 1200);
+                    // Fallback: walk directly through the centered open gap without sprinting into the plate.
+                    doorGoalActive = true;
+                    walkTo(doorGoalX, doorGoalZ, 1600, false);
                     emitDoor("entered", x, y, z, "direct fallback");
                 }
             }
@@ -548,6 +563,9 @@ final class Bot {
         doorSequence.incrementAndGet();
         doorRoute = false;
         doorWaiting = false;
+        doorGoalActive = false;
+        keepManualOnRelease = false;
+        goalX = Double.NaN;
         modKeyControl = false;
         nav.clear();
         Inv.reset();
@@ -1721,6 +1739,7 @@ final class Bot {
         modKeyControl = true;
         doorWaiting = false;
         doorRoute = false;
+        doorGoalActive = false;
         nav.clear();
         modControl = true;
     }
@@ -1732,12 +1751,13 @@ final class Bot {
         modJump = modSprint = modSneak = false;
         doorRoute = false;
         doorWaiting = false;
+        doorGoalActive = false;
         modControl = false;
         nav.clear();
     }
 
     boolean doorTraversalActive() {
-        return doorRoute || doorWaiting;
+        return doorRoute || doorWaiting || doorGoalActive;
     }
 
     private void modActions() {
@@ -2419,6 +2439,27 @@ final class Bot {
             World.selfZ = z;
             World.selfYaw = yaw;
             havePos = true;
+            if (!first) {
+                // Match the sendMove(..., false) sent after teleport_confirm and drop any stale door walk after a setback.
+                onGroundM = false;
+                hCollideM = false;
+                minorHCollideM = false;
+                if (doorRoute || doorWaiting || doorGoalActive) {
+                    doorSequence.incrementAndGet();
+                    doorWaiting = false;
+                    doorRoute = false;
+                    if (doorGoalActive) {
+                        doorGoalActive = false;
+                        goalX = Double.NaN;
+                        manual = manualBeforeGoal || GameState.open;
+                    }
+                    if (!modKeyControl) {
+                        keepManualOnRelease = GameState.open;
+                        modControl = false;
+                        nav.clear();
+                    }
+                }
+            }
             if (first) nextJumpAt = System.currentTimeMillis() + 5000;
         }
         if (!first) {
@@ -2483,9 +2524,11 @@ final class Bot {
                 double gdx = goalX - x, gdz = goalZ - z;
                 if (Math.sqrt(gdx * gdx + gdz * gdz) < 0.2 || now > goalUntil) {
                     goalX = Double.NaN;
+                    boolean wasDoorGoal = doorGoalActive;
+                    doorGoalActive = false;
                     inForward = inStrafe = 0;
                     inSprint = false;
-                    manual = manualBeforeGoal;
+                    manual = wasDoorGoal ? (manualBeforeGoal || GameState.open) : manualBeforeGoal;
                 } else {
                     lookYaw = (float) Math.toDegrees(Math.atan2(-gdx, gdz));
                     lookPitch = 0;
@@ -2506,7 +2549,16 @@ final class Bot {
                 } else {
                     nav.drive(navBody);
                     if (doorRoute) {
-                        if (nav.takeStuck()) {
+                        int dState = MapData.stateAt(doorBlockX, doorBlockY, doorBlockZ);
+                        boolean doorClosed = dState >= 0 && !"true".equals(Shapes.prop(dState, "open"));
+                        double distToDoor = Math.hypot(x - (doorBlockX + 0.5), z - (doorBlockZ + 0.5));
+                        if (doorClosed && hCollideM && distToDoor < 1.2) {
+                            Hub.log("Door closed before you got through - movement returned to you.");
+                            emitDoor("failed", doorBlockX, doorBlockY, doorBlockZ, "door closed");
+                            doorRoute = false;
+                            modControl = false;
+                            nav.clear();
+                        } else if (nav.takeStuck()) {
                             if (++doorRetries > 1 || !startDoorRoute(doorBlockX, doorBlockY, doorBlockZ)) {
                                 Hub.log("Door traversal stopped: the route is blocked. You can still steer manually.");
                                 emitDoor("failed", doorBlockX, doorBlockY, doorBlockZ, "route blocked");
@@ -2525,8 +2577,11 @@ final class Bot {
             } else if (modHadControl) {
                 modHadControl = false;
                 manual = manualBeforeMod || GameState.open; // back to you (driving in Play, or not at all)
-                inForward = inStrafe = 0;
-                inJump = inSprint = inSneak = false;
+                if (!keepManualOnRelease) {
+                    inForward = inStrafe = 0;
+                    inJump = inSprint = inSneak = false;
+                }
+                keepManualOnRelease = false;
                 modKeyControl = false;
             }
             if (manual) {
@@ -2723,6 +2778,8 @@ final class Bot {
         // cobweb, berry bush, powder snow scale this tick's movement
         double[] stuck = stuckFactor((int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z));
         double prevY = y, wantDx = vxM, wantDz = vzM;
+        boolean wasInWater = inWater;
+        boolean wasFalling = vyM <= 0.0;
         sneakingMove = inSneak; // crouching keeps you on the edge (the game's maybeBackOffFromEdge)
         if (stuck != null) move(vxM * stuck[0], vyM * stuck[1], vzM * stuck[2]);
         else move(vxM, vyM, vzM);
@@ -2731,7 +2788,7 @@ final class Bot {
             vxM = vyM = vzM = 0;
         }
         // Vanilla order: Entity.move() triggers BubbleColumnBlock.entityInside() per overlapping Y level,
-        // BEFORE LivingEntity.travelInWater applies 0.8 drag and -0.02 gravity. Doing this after move() avoids
+        // BEFORE LivingEntity.travelInWater applies 0.8 drag and fluid gravity. Doing this after move() avoids
         // slamming into soul sand on entry and matches vanilla velocity curves so servers do not rubberband.
         int postBubbleDir = applyBubbleColumns(x, y, z, hNow);
         if (postBubbleDir != 0) {
@@ -2743,7 +2800,7 @@ final class Bot {
             }
         }
         if (climbing && hCollideM) vyM = 0.2; // climb up when walking into a ladder
-        if (inWater) {
+        if (wasInWater) {
             // Vanilla water-ledge hop: test the intended horizontal step at prevY + 0.6 so glass shaft walls
             // inside a bubble elevator do not trigger ledge hops or overwrite upward velocity.
             boolean movedHoriz = Math.abs(wantDx) > 1e-5 || Math.abs(wantDz) > 1e-5;
@@ -2753,7 +2810,7 @@ final class Bot {
             if (hCollideM && ledgeFree) {
                 vyM = Math.max(vyM, 0.3);
             } else {
-                vyM = vyM * 0.8 - 0.02;
+                vyM = waterGravity(sprint, wasFalling, vyM * 0.8, proto);
             }
             double waterDrag = sprint ? 0.9 : 0.8;
             vxM *= waterDrag;
@@ -2767,6 +2824,7 @@ final class Bot {
             vzM *= sf;
         }
         if (Math.abs(vxM) < 0.003) vxM = 0;
+        if (Math.abs(vyM) < 0.003) vyM = 0;
         if (Math.abs(vzM) < 0.003) vzM = 0;
         // the pose for next tick (the game's updatePlayerPose at the end of the tick): crouching while the key is
         // down, or when there's no room to stand up
@@ -2778,8 +2836,21 @@ final class Bot {
     }
 
     static double movementAcceleration(boolean inWater, boolean onGround, boolean sprint, double speed, double blockSlip) {
-        if (inWater) return sprint ? 0.026 : 0.02;
+        // Vanilla LivingEntity.travelInWater always uses 0.02F base acceleration (without Depth Strider); 0.026 is air sprint only.
+        if (inWater) return 0.02;
         return onGround ? speed * (0.21600002 / (blockSlip * blockSlip * blockSlip)) : sprint ? 0.026 : 0.02;
+    }
+
+    /**
+     * Vanilla LivingEntity.getFluidFallingAdjustedMovement for water (called after multiplying vy by 0.8).
+     * 1.13+ (proto >= 393) uses gravity/16 = 0.005 (0 when sprinting) instead of legacy 1.8 gravity 0.02.
+     */
+    static double waterGravity(boolean sprint, boolean wasFalling, double vyAfterDrag, int proto) {
+        if (proto < 393) return vyAfterDrag - 0.02;
+        if (sprint) return vyAfterDrag;
+        double grav = 0.08 / 16.0; // 0.005
+        if (wasFalling && Math.abs(vyAfterDrag - 0.005) >= 0.003 && Math.abs(vyAfterDrag - grav) < 0.003) return -0.003;
+        return vyAfterDrag - grav;
     }
 
     static double bubbleColumnPush(double velocity, boolean dragDown) {
@@ -2928,7 +2999,8 @@ final class Bot {
             else if (moved < 0.2 && diagBlocked > diagTicks / 2) why = "a block is in the way (" + blocksAround() + ")";
             else if (moved < 0.2) why = "not moving although keys are held (" + blocksAround() + ", onGround=" + onGroundM + ")";
             else why = "ok";
-            Hub.log(String.format(Locale.US, "Drive: held %.1fs, moved %.2f blocks, at %.1f, %.1f, %.1f - %s", diagTicks / 20.0, moved, x, y, z, why));
+            Hub.log(String.format(Locale.US, "Drive: held %.1fs, moved %.2f blocks, at %.1f, %.1f, %.1f (vy=%.3f ground=%b hColl=%b water=%b bubble=%d sprint=%b) - %s",
+                    diagTicks / 20.0, moved, x, y, z, vyM, onGroundM, hCollideM, inWater, lastBubbleDir, sprintingM, why));
         }
         diagAt = now;
         diagX = x;

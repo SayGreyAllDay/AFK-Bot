@@ -23,9 +23,13 @@ public final class MovementTest {
         for (int i = 0; i < 20; i++) down = Bot.bubbleColumnPush(down, true);
         check("magma bubble columns push down with a vanilla-style cap", down == -0.3);
 
-        check("sprinting in water accelerates faster than ordinary swimming",
-                Bot.movementAcceleration(true, false, true, 0.13, 0.6)
-                        > Bot.movementAcceleration(true, false, false, 0.1, 0.6));
+        check("vanilla water acceleration stays 0.02 while sprinting",
+                Bot.movementAcceleration(true, false, true, 0.13, 0.6) == 0.02
+                        && Bot.movementAcceleration(true, false, false, 0.1, 0.6) == 0.02);
+        check("vanilla 1.13+ water gravity uses -0.005 (0 while sprinting) and -0.02 for legacy",
+                Math.abs(Bot.waterGravity(false, true, 0.0, 774) - (-0.005)) < 1e-12
+                        && Math.abs(Bot.waterGravity(true, true, 0.0, 774)) < 1e-12
+                        && Math.abs(Bot.waterGravity(false, true, 0.0, 340) - (-0.02)) < 1e-12);
         check("normal ground acceleration is unchanged",
                 Math.abs(Bot.movementAcceleration(false, true, false, 0.1, 0.6)
                         - 0.1 * (0.21600002 / (0.6 * 0.6 * 0.6))) < 1e-12);
@@ -90,7 +94,28 @@ public final class MovementTest {
         ModEngine.flush();
         ModEngine.host = null;
 
-        int total = 11;
+        check("door goal sign walks away from offset side and forward along look yaw at threshold",
+                Bot.doorGoalSign(true, 1.0, 0f) == -1
+                        && Bot.doorGoalSign(true, -1.0, 0f) == 1
+                        && Bot.doorGoalSign(true, 0.0, 0f) == 1
+                        && Bot.doorGoalSign(true, 0.0, 180f) == -1
+                        && Bot.doorGoalSign(false, 0.0, -90f) == 1
+                        && Bot.doorGoalSign(false, 0.0, 90f) == -1);
+
+        Bot cancelBot = new Bot(null, null);
+        Field goalXField = Bot.class.getDeclaredField("goalX");
+        goalXField.setAccessible(true);
+        Field doorGoalActiveField = Bot.class.getDeclaredField("doorGoalActive");
+        doorGoalActiveField.setAccessible(true);
+        goalXField.setDouble(cancelBot, 42.5);
+        doorGoalActiveField.setBoolean(cancelBot, true);
+        cancelBot.cancelDoorTraversal();
+        check("cancelDoorTraversal clears direct walkTo door fallback immediately",
+                Double.isNaN(goalXField.getDouble(cancelBot))
+                        && !doorGoalActiveField.getBoolean(cancelBot)
+                        && !cancelBot.doorTraversalActive());
+
+        int total = 14;
         System.out.println("DONE: " + passed + " passed, " + (total - passed) + " failed");
         if (passed != total) System.exit(1);
         System.exit(0);

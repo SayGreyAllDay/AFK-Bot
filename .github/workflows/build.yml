@@ -42,6 +42,6 @@ jobs:
         run: |
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest AFKBot.apk \
-            --title "AFK Bot (v7.22 latest build)" \
-            --notes "Fixed vanilla bubble elevator velocity (no more 0.25/1.8 anticheat setbacks or glass-wall hop clobber), centered iron door traversal in the 0.8125 open gap (8.5x more clearance), fixed stair start/jump handling, and updated Mod API v2. Built from ${GITHUB_SHA::7}." \
+            --title "AFK Bot (v7.24 latest build)" \
+            --notes "Added Auto Door ON/OFF toggle in Play pause menu, fixed cancelDoorTraversal to clear direct walkTo fallbacks and preserve manual stick/jump input on override, stopped stale door routes and synced onGround on server setbacks, fixed doorway threshold sign reversal, released door routes immediately if the door closes while blocked, and cleared stuck touch holds on menu/focus changes. Built from ${GITHUB_SHA::7}." \
             --target "$GITHUB_SHA"
