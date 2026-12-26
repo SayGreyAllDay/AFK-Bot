@@ -78,6 +78,36 @@ final class ModWorld {
         return "true".equals(Shapes.prop(state, "open"));
     }
 
+    /** Strictly air blocks (matches vanilla BlockState.isAir for bubble column top detection). */
+    static boolean isAir(int state) {
+        if (state == 0) return true;
+        if (state < 0) return false;
+        String id = Shapes.id(state);
+        return "air".equals(id) || "cave_air".equals(id) || "void_air".equals(id);
+    }
+
+    /**
+     * Horizontal centerline {x, z} of a walkable cell. For open doors/trapdoors, shifts 3/32 block away from the
+     * 3/16-thick open door plate so a 0.6-wide player has equal 0.10625 clearance on both sides instead of 0.0125.
+     */
+    static double[] openDoorCenter(int x, int y, int z) {
+        double cx = x + 0.5, cz = z + 0.5;
+        int s = state(x, y, z);
+        if (s <= 0 || !isOpenPassage(s)) return new double[]{cx, cz};
+        int t = Shapes.type(s);
+        if (t != Shapes.DOOR && t != Shapes.TRAPDOOR) return new double[]{cx, cz};
+        float[][] boxes = Shapes.collision(s);
+        if (boxes.length == 0) return new double[]{cx, cz};
+        float[] b = boxes[0];
+        float dx = b[3] - b[0], dz = b[5] - b[2];
+        if (dx < dz && dx <= 0.25f) {
+            cx = x + (b[0] <= 0.01f ? (b[3] + 1.0) * 0.5 : b[0] * 0.5);
+        } else if (dz < dx && dz <= 0.25f) {
+            cz = z + (b[2] <= 0.01f ? (b[5] + 1.0) * 0.5 : b[2] * 0.5);
+        }
+        return new double[]{cx, cz};
+    }
+
     // ---------------------------------------------------------------- walking rules (as Harvest Hand's Walker)
 
     /** Magma only stings: allowed when a mod says so (picking things up off it). */

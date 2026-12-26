@@ -120,11 +120,15 @@ final class ModNav {
      */
     boolean plan(double px, double py, double pz, Goal goal, int[] bounds) {
         int[] start = ModWorld.feet(px, py, pz);
-        // Swimming in deep water: plan from the surface, where it can climb out onto the bank.
+        // Standing on a stair/slab/chest (feet cell not standable) or swimming in deep water.
         if (!ModWorld.standable(start[0], start[1], start[2])) {
-            int sy = start[1];
-            for (int i = 0; i < 12 && ModWorld.fluid(ModWorld.state(start[0], sy, start[2])) != 0; i++) sy++;
-            if (sy != start[1] && ModWorld.passable(start[0], sy, start[2])) start = new int[]{start[0], sy, start[2]};
+            if (ModWorld.standable(start[0], start[1] + 1, start[2])) {
+                start = new int[]{start[0], start[1] + 1, start[2]};
+            } else {
+                int sy = start[1];
+                for (int i = 0; i < 12 && ModWorld.fluid(ModWorld.state(start[0], sy, start[2])) != 0; i++) sy++;
+                if (sy != start[1] && ModWorld.passable(start[0], sy, start[2])) start = new int[]{start[0], sy, start[2]};
+            }
         }
         int expandedNow = 0;
         if (goal.test(start[0], start[1], start[2]) && ModWorld.standable(start[0], start[1], start[2])) {
@@ -285,12 +289,16 @@ final class ModNav {
             return;
         }
         int[] next = path.get(at);
-        double ax = next[0] + 0.5, ay = next[1], az = next[2] + 0.5;
+        int nextState = ModWorld.state(next[0], next[1], next[2]);
+        boolean isDoorStep = ModWorld.isOpenPassage(nextState);
+        double[] aim = ModWorld.openDoorCenter(next[0], next[1], next[2]);
+        double ax = aim[0], ay = next[1], az = aim[1];
         double dx = ax - b.x(), dz = az - b.z();
         double flat = Math.sqrt(dx * dx + dz * dz);
         int[] feet = ModWorld.feet(b.x(), b.y(), b.z());
         boolean last = at == path.size() - 1;
-        if (flat < 0.3 && Math.abs(feet[1] - next[1]) <= 1 || !last && feet[0] == next[0] && feet[1] == next[1] && feet[2] == next[2] && flat < 0.45) {
+        double tol = isDoorStep ? 0.12 : 0.3;
+        if (flat < tol && Math.abs(feet[1] - next[1]) <= 1 || !isDoorStep && !last && feet[0] == next[0] && feet[1] == next[1] && feet[2] == next[2] && flat < 0.45) {
             at++;
             if (at >= path.size() || depth > 8) {
                 moving = false;
@@ -300,10 +308,30 @@ final class ModNav {
             step(b, depth + 1);
             return;
         }
-        b.face((float) (Math.atan2(dz, dx) * 180 / Math.PI) - 90);
+        double faceX = ax, faceZ = az;
+        if (isDoorStep) {
+            int doorState = nextState;
+            float[][] dboxes = Shapes.collision(doorState);
+            if (dboxes.length > 0) {
+                float[] db = dboxes[0];
+                boolean plateAlongZ = (db[5] - db[2]) < (db[3] - db[0]);
+                double perpErr = plateAlongZ ? Math.abs(az - b.z()) : Math.abs(ax - b.x());
+                boolean outsideX = b.x() < next[0] - 0.02 || b.x() > next[0] + 1.02;
+                boolean outsideZ = b.z() < next[2] - 0.02 || b.z() > next[2] + 1.02;
+                if (perpErr > 0.08 && (plateAlongZ ? outsideX : outsideZ)) {
+                    // Align straight in front of the open gap before entering the doorway.
+                    faceX = plateAlongZ ? b.x() : ax;
+                    faceZ = plateAlongZ ? az : b.z();
+                }
+            }
+        }
+        b.face((float) (Math.atan2(faceZ - b.z(), faceX - b.x()) * 180 / Math.PI) - 90);
         boolean wet = b.inWater();
-        boolean jump = wet ? next[1] >= feet[1] : next[1] > feet[1] && (b.onGround() || b.hCollide());
-        boolean sprinting = sprint && !wet && path.size() - at > 2 && b.food() > 6;
+        boolean isStairStep = Shapes.type(ModWorld.state(next[0], next[1] - 1, next[2])) == Shapes.STAIRS;
+        boolean headroom = ModWorld.passable(feet[0], feet[1] + 2, feet[2]);
+        boolean needJump = next[1] > feet[1] && headroom && (isStairStep ? b.hCollide() && b.onGround() : (b.onGround() || b.hCollide()));
+        boolean jump = wet ? next[1] >= feet[1] : (!isDoorStep && needJump);
+        boolean sprinting = sprint && !wet && !isDoorStep && path.size() - at > 2 && b.food() > 6;
         // Slow down onto a narrow last step so it doesn't overshoot (not when the step is down).
         boolean sneak = careful && last && flat < 1.2 && next[1] >= feet[1];
         b.keys(true, jump, sprinting, sneak);

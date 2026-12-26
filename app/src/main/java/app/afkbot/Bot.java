@@ -477,8 +477,27 @@ final class Bot {
                     Hub.log("Door didn't open; movement was left under your control.");
                     return;
                 }
+                // Re-center goal away from the open door's 3/16-thick plate now that its open state is known.
+                double[] dc = ModWorld.openDoorCenter(x, y, z);
+                String facing = Shapes.prop(current, "facing");
+                boolean alongZ = "north".equals(facing) || "south".equals(facing);
+                double offset = alongZ ? World.selfZ - dc[1] : World.selfX - dc[0];
+                if (Math.abs(offset) < 0.15) {
+                    double yr = Math.toRadians(lookYaw);
+                    offset = alongZ ? Math.cos(yr) : -Math.sin(yr);
+                }
+                double sign = offset >= 0 ? -1 : 1;
+                doorGoalX = alongZ ? dc[0] : x + 0.5 + sign * 1.35;
+                doorGoalZ = alongZ ? z + 0.5 + sign * 1.35 : dc[1];
+                int gxCell = (int) Math.floor(doorGoalX), gzCell = (int) Math.floor(doorGoalZ);
+                for (int oy : new int[]{0, -1, 1}) {
+                    if (ModWorld.standable(gxCell, y + oy, gzCell)) {
+                        doorGoalY = y + oy;
+                        break;
+                    }
+                }
                 if (!startDoorRoute(x, y, z)) {
-                    // Fallback: brief straight-line push through the open doorway center.
+                    // Fallback: push directly through the centered open gap.
                     walkTo(doorGoalX, doorGoalZ, 1200);
                     emitDoor("entered", x, y, z, "direct fallback");
                 }
@@ -2410,7 +2429,7 @@ final class Bot {
                 lastCorrectionLog = now;
                 Hub.log(String.format(Locale.US, "Server corrected your position by %.2f blocks (from %.2f, %.2f, %.2f to %.2f, %.2f, %.2f) %s%s",
                         moved, ox0, oy0, oz0, x, y, z, blocksAround(), manual ? " - movement was rejected" : "")
-                        + String.format(Locale.US, " [flags 0x%x, velocity %.3f %.3f %.3f]", flags, tvx, tvy, tvz));
+                        + String.format(Locale.US, " [flags 0x%x, velocity %.3f %.3f %.3f, water=%b bubble=%d]", flags, tvx, tvy, tvz, inWater, lastBubbleDir));
             }
         }
         if (traceSent) System.out.println(String.format(Locale.US, "[TP] id=%d flags=0x%x to %.3f %.3f %.3f yaw %.1f pitch %.1f", tid, flags, x, y, z, yaw, pitch));
@@ -2487,8 +2506,6 @@ final class Bot {
                 } else {
                     nav.drive(navBody);
                     if (doorRoute) {
-                        // Hop cleanly over stair lips / door thresholds when blocked on foot.
-                        if (hCollideM && onGroundM) inJump = true;
                         if (nav.takeStuck()) {
                             if (++doorRetries > 1 || !startDoorRoute(doorBlockX, doorBlockY, doorBlockZ)) {
                                 Hub.log("Door traversal stopped: the route is blocked. You can still steer manually.");
@@ -2697,14 +2714,6 @@ final class Bot {
                 }
             }
         }
-        if (bubbleDir != 0) {
-            boolean dragDown = bubbleDir < 0;
-            vyM = bubbleColumnPush(vyM, dragDown, bubbleSurface);
-            if (!dragDown) {
-                fallDistanceM = 0;
-                onGroundM = false;
-            }
-        }
         if (climbing) { // ladders, vines...: limited fall speed, sneaking holds you in place
             vxM = Math.max(-0.15, Math.min(0.15, vxM));
             vzM = Math.max(-0.15, Math.min(0.15, vzM));
@@ -2713,6 +2722,7 @@ final class Bot {
         }
         // cobweb, berry bush, powder snow scale this tick's movement
         double[] stuck = stuckFactor((int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z));
+        double prevY = y, wantDx = vxM, wantDz = vzM;
         sneakingMove = inSneak; // crouching keeps you on the edge (the game's maybeBackOffFromEdge)
         if (stuck != null) move(vxM * stuck[0], vyM * stuck[1], vzM * stuck[2]);
         else move(vxM, vyM, vzM);
@@ -2720,16 +2730,28 @@ final class Bot {
         if (stuck != null) {
             vxM = vyM = vzM = 0;
         }
+        // Vanilla order: Entity.move() triggers BubbleColumnBlock.entityInside() per overlapping Y level,
+        // BEFORE LivingEntity.travelInWater applies 0.8 drag and -0.02 gravity. Doing this after move() avoids
+        // slamming into soul sand on entry and matches vanilla velocity curves so servers do not rubberband.
+        int postBubbleDir = applyBubbleColumns(x, y, z, hNow);
+        if (postBubbleDir != 0) {
+            bubbleDir = postBubbleDir;
+            inWater = true;
+            if (postBubbleDir > 0) {
+                fallDistanceM = 0;
+                onGroundM = false;
+            }
+        }
         if (climbing && hCollideM) vyM = 0.2; // climb up when walking into a ladder
         if (inWater) {
-            // Vanilla water-ledge hop: hitting a wall/edge at water level lifts you onto the bank.
-            if (hCollideM && !collides(x - W + 1e-7, y + 0.6, z - W + 1e-7, x + W - 1e-7, y + 0.6 + hNow, z + W - 1e-7)) {
-                vyM = 0.3;
-            } else if (bubbleDir == 0) {
-                vyM = vyM * 0.8 - 0.02;
-            } else if (bubbleDir > 0) {
-                // Keep upward bubble elevator momentum instead of fighting it every tick.
-                vyM = Math.max(vyM, 0.25);
+            // Vanilla water-ledge hop: test the intended horizontal step at prevY + 0.6 so glass shaft walls
+            // inside a bubble elevator do not trigger ledge hops or overwrite upward velocity.
+            boolean movedHoriz = Math.abs(wantDx) > 1e-5 || Math.abs(wantDz) > 1e-5;
+            boolean ledgeFree = movedHoriz && !collides(
+                    x + wantDx - W + 1e-7, prevY + 0.6, z + wantDz - W + 1e-7,
+                    x + wantDx + W - 1e-7, prevY + 0.6 + hNow, z + wantDz + W - 1e-7);
+            if (hCollideM && ledgeFree) {
+                vyM = Math.max(vyM, 0.3);
             } else {
                 vyM = vyM * 0.8 - 0.02;
             }
@@ -2770,12 +2792,41 @@ final class Bot {
         return Math.min(surfaceAbove ? 1.8 : 0.7, velocity + (surfaceAbove ? 0.1 : 0.06));
     }
 
-    /** Samples the player's actual bounding box for water, waterlogged blocks, kelp and bubble columns. */
+    /**
+     * Applies BubbleColumnBlock.entityInside once per overlapping Y level (matching vanilla checkInsideBlocks
+     * inside a 1x1 column without inflating velocity inside 2x2 columns). Returns 1 up, -1 down, or 0 none.
+     */
+    private int applyBubbleColumns(double px, double py, double pz, double h) {
+        int x0 = (int) Math.floor(px - W + 0.001), x1 = (int) Math.floor(px + W - 0.001);
+        int y0 = (int) Math.floor(py + 0.001), y1 = (int) Math.floor(py + h - 0.001);
+        int z0 = (int) Math.floor(pz - W + 0.001), z1 = (int) Math.floor(pz + W - 0.001);
+        int found = 0;
+        for (int by = y0; by <= y1; by++) {
+            int rowDir = 0;
+            boolean rowAirAbove = false;
+            for (int bx = x0; bx <= x1; bx++) {
+                for (int bz = z0; bz <= z1; bz++) {
+                    int st = MapData.stateAt(bx, by, bz);
+                    int dir = ModWorld.bubbleDirection(st);
+                    if (dir == 0) continue;
+                    if (rowDir == 0 || dir > 0) rowDir = dir;
+                    if (ModWorld.isAir(MapData.stateAt(bx, by + 1, bz))) rowAirAbove = true;
+                }
+            }
+            if (rowDir != 0) {
+                vyM = bubbleColumnPush(vyM, rowDir < 0, rowAirAbove);
+                if (found == 0 || rowDir > 0) found = rowDir;
+            }
+        }
+        return found;
+    }
+
+    /** Samples the player's actual bounding box (shrunk by 0.001 like vanilla) for water, waterlogged blocks, kelp and bubble columns. */
     private static int[] sampleFluid(double px, double py, double pz, double h) {
         int inW = 0, bubble = 0, surface = 0;
-        int x0 = (int) Math.floor(px - W + 1e-4), x1 = (int) Math.floor(px + W - 1e-4);
-        int y0 = (int) Math.floor(py + 0.05), y1 = (int) Math.floor(py + h - 0.1);
-        int z0 = (int) Math.floor(pz - W + 1e-4), z1 = (int) Math.floor(pz + W - 1e-4);
+        int x0 = (int) Math.floor(px - W + 0.001), x1 = (int) Math.floor(px + W - 0.001);
+        int y0 = (int) Math.floor(py + 0.001), y1 = (int) Math.floor(py + h - 0.001);
+        int z0 = (int) Math.floor(pz - W + 0.001), z1 = (int) Math.floor(pz + W - 0.001);
         for (int bx = x0; bx <= x1; bx++)
             for (int by = y0; by <= y1; by++)
                 for (int bz = z0; bz <= z1; bz++) {
@@ -2787,8 +2838,7 @@ final class Bot {
                     if (dir != 0) {
                         inW = 1;
                         if (bubble == 0 || dir > 0) bubble = dir;
-                        int above = MapData.stateAt(bx, by + 1, bz);
-                        if (above == 0 || ModWorld.fluid(above) == 0) surface = 1;
+                        if (ModWorld.isAir(MapData.stateAt(bx, by + 1, bz))) surface = 1;
                     }
                 }
         return new int[]{inW, bubble, surface};
