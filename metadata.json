@@ -1,0 +1,6 @@
+{
+  "name": "MCafk Fix Workbench",
+  "description": "Root-cause fixes, verified git patch, physics comparison, and Mod API v2 reference for SayGreyAllDay/MCafk-bot-android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

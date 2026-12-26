@@ -1,0 +1,9 @@
+11	0	MODS.md
+201	50	app/src/main/java/app/afkbot/Bot.java
+5	1	app/src/main/java/app/afkbot/GameHud.java
+6	2	app/src/main/java/app/afkbot/GameRay.java
+55	32	app/src/main/java/app/afkbot/MainActivity.java
+135	4	app/src/main/java/app/afkbot/ModBridge.java
+25	0	app/src/main/java/app/afkbot/ModEngine.java
+19	1	app/src/main/java/app/afkbot/ModWorld.java
+12	2	desktop/src/app/afkbot/MovementTest.java
